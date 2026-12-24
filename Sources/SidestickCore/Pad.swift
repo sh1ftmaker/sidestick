@@ -23,6 +23,17 @@ public struct PadState: Equatable, Sendable {
     public init() {}
 }
 
+/// Remembers buttons pressed between two frames, so a very quick tap is never lost.
+public struct TapLatch: Sendable {
+    private var held: Set<PadButton> = []
+    public init() {}
+    /// While paused only the resume buttons matter. Anything else belongs to the game and must not fire later.
+    public mutating func note(_ now: Set<PadButton>, paused: Bool) { if paused { held = [] } else { held.formUnion(now) } }
+    public mutating func take(_ now: Set<PadButton>) -> Set<PadButton> { defer { held = [] }; return held.union(now) }
+    public mutating func clear() { held = [] }
+    public var isEmpty: Bool { held.isEmpty }
+}
+
 /// Picks one of eight directions, clockwise from the top. Resists flicker on the borders and
 /// remembers the direction briefly after the stick springs back, so a slightly early release still counts.
 public struct SectorPicker: Sendable {

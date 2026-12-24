@@ -17,7 +17,7 @@ struct GuideView: View {
     private let right: [Call] = [
         Call(id: 0, glyph: .text("R2"), title: "Click", note: "Same as ✕. Hold to drag", y: 92, to: CGPoint(x: 158, y: -140)),
         Call(id: 1, glyph: .text("R1"), title: "Command wheel", note: "Copy, tabs, windows, volume and more", y: 152, to: CGPoint(x: 166, y: -109)),
-        Call(id: 2, glyph: .face(1), title: "Keyboard", note: "Press again to close", y: 212, to: nil),
+        Call(id: 2, glyph: .face(1), title: "Type or speak", note: "Tap for the keyboard, hold to speak", y: 212, to: nil),
         Call(id: 3, glyph: .face(2), title: "Escape", note: "Back out of menus", y: 272, to: nil),
         Call(id: 4, glyph: .face(3), title: "Click", note: "Hold to drag, twice to open", y: 332, to: nil),
         Call(id: 5, glyph: .face(0), title: "Right click", note: "Opens the menu for an item", y: 392, to: nil),

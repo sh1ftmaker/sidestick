@@ -1,6 +1,6 @@
 # Sidestick
 
-Control a Mac entirely with a PS5 controller: pointer, clicks, scrolling, typing, app switching, windows, tabs and volume.
+Control a Mac entirely with a PS5 controller: pointer, clicks, scrolling, typing, speaking, app switching, windows, tabs and volume.
 Sidestick is a native menu bar app with no dependencies.
 
 ![Every control on one page](docs/guide.png)
@@ -28,7 +28,7 @@ The touchpad works like a small trackpad.
 
 ## Typing
 
-△ opens the flower keyboard. Tilt the left stick to a petal, then press the button whose position and colour match the letter.
+Tap △ to open the flower keyboard. Tilt the left stick to a petal, then press the button whose position and colour match the letter.
 Nothing depends on aiming at tiny keys, so with practice you can type without looking.
 
 ![The flower keyboard finishing a word](docs/keyboard-word.png)
@@ -36,7 +36,17 @@ Nothing depends on aiming at tiny keys, so with practice you can type without lo
 - **✕** with the stick at rest accepts the highlighted word. **R3** moves to the next one.
 - **L3** adds ⌘, ⌥, ⌃ or ⇧⌘ to the next key, so any shortcut is within reach.
 - Clicking a one-line text field opens the keyboard for you.
+- The keyboard stays off the box you are typing in. It moves when you go to another box, and shrinks a little if space is tight.
 - Words come from the dictionary built into macOS. They are off in password fields, and nothing you type is stored or sent.
+
+## Speaking
+
+Hold **△**, wait for the small bump, and talk. Your words appear as you speak. Let go to write them where the cursor is, or press **○** to throw them away.
+
+![Speaking instead of typing](docs/speak.png)
+
+This uses the speech model built into macOS 26 and the Mac's current microphone. The microphone is on only while you hold the button, and the sound never leaves the Mac.
+macOS asks for the microphone permission the first time. On older versions of macOS, △ only opens the keyboard. Speaking is off in password fields.
 
 ## Commands
 

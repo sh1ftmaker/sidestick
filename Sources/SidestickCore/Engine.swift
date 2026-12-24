@@ -2,6 +2,7 @@ import Foundation
 
 public enum KeyPhase: Sendable { case down, again, up }
 public enum SwitcherStep: Sendable { case open, next, previous, choose, cancel }
+public enum SpeakStep: Sendable { case start, finish, cancel }
 public enum Feel: Sendable { case tick, bump, on, off }
 
 /// Everything the engine can ask the Mac to do.
@@ -14,6 +15,7 @@ public enum Event: Equatable, Sendable {
     case erase(Int)
     case run(Command)
     case switcher(SwitcherStep)
+    case speak(SpeakStep)
     case feel(Feel)
     case paused(Bool)
 }
@@ -23,6 +25,7 @@ public struct EngineConfig: Equatable, Sendable {
     public var scrollSpeed = 2400.0      // pixels per second at the rim
     public var steadyOverButtons = true
     public var naturalScroll = true
+    public var canSpeak = true
     public init() {}
 }
 
@@ -37,6 +40,7 @@ public struct Engine: Sendable {
 
     public private(set) var mode = Mode.pointer
     public private(set) var isPaused = false
+    public private(set) var isSpeaking = false
     public private(set) var layer = Layer.lower
     public private(set) var latch: Modifiers = []
     public private(set) var word = ""
@@ -52,6 +56,8 @@ public struct Engine: Sendable {
         case key(Key, Modifiers, next: Double)
         case volume(Command, next: Double)
         case tap(Command?)
+        case text(since: Double)         // triangle: a tap is the keyboard, a hold is speech
+        case speaking
         case wheel, switcher, spent
     }
     private var owners: [PadButton: Owner] = [:]
@@ -66,6 +72,7 @@ public struct Engine: Sendable {
     /// After a mode change a stick counts again only once it has been back to the centre.
     private var armedFor = Mode.pointer, leftArmed = true, rightArmed = true
 
+    public static let speakHold = 0.3
     static let repeatDelay = 0.38, repeatEvery = 0.05, volumeEvery = 0.09
     static let latches: [Modifiers] = [[], .command, .option, .control, [.command, .shift]]
     public static let pauseHold = 0.6
@@ -156,6 +163,12 @@ public struct Engine: Sendable {
     // MARK: Buttons
 
     private mutating func press(_ b: PadButton, _ pad: PadState, _ now: Double, _ out: inout [Event]) {
+        if isSpeaking {
+            // Nothing else may move the text cursor meanwhile. Circle throws the words away.
+            if b == .circle { isSpeaking = false; out += [.speak(.cancel), .feel(.off)] }
+            owners[b] = .spent
+            return
+        }
         // The same everywhere.
         switch b {
         case .l3: owners[b] = .tap(mode == .pointer ? .centerPointer : nil); return
@@ -177,7 +190,7 @@ public struct Engine: Sendable {
         case .cross, .r2: hold(.left, b, &out)
         case .square: hold(.right, b, &out)
         case .pad: hold(pad.touch2 == nil ? .left : .right, b, &out)
-        case .triangle: openKeyboard(); out.append(.feel(.bump))
+        case .triangle: owners[b] = .text(since: now)
         case .circle: key(.escape, b, now, &out)
         case .options: key(.enter, b, now, &out)
         case .up: key(.up, b, now, &out)
@@ -194,7 +207,7 @@ public struct Engine: Sendable {
         let position: Int? = [.square: 0, .triangle: 1, .circle: 2, .cross: 3][b]
         if let position, let petal = petals.value { character(layer.petals[petal][position], &out); return }
         switch b {
-        case .triangle: closeKeyboard(); out.append(.feel(.bump))
+        case .triangle: owners[b] = .text(since: now)
         case .cross: acceptSuggestion(&out)
         case .square: forgetWord(); key(.tab, b, now, &out)
         case .circle: forgetWord(); key(.escape, b, now, &out)
@@ -267,6 +280,14 @@ public struct Engine: Sendable {
         case .switcher:
             mode = .pointer
             out.append(.switcher(cancelled ? .cancel : .choose))
+        case .text:
+            guard !cancelled else { return }
+            if mode == .pointer { openKeyboard() } else if mode == .keyboard { closeKeyboard() } else { return }
+            out.append(.feel(.bump))
+        case .speaking:
+            guard isSpeaking else { return }
+            isSpeaking = false
+            out.append(.speak(cancelled ? .cancel : .finish))
         case .volume, .spent: break
         }
     }
@@ -293,6 +314,11 @@ public struct Engine: Sendable {
                 out.append(.key(k, mods, .again))
                 if k == .delete, !word.isEmpty { word.removeLast() }
                 owners[b] = .key(k, mods, next: now + Self.repeatEvery)
+            case .text(let since)? where config.canSpeak && now - since >= Self.speakHold && (mode == .pointer || mode == .keyboard):
+                owners[b] = .speaking
+                isSpeaking = true
+                latch = []; forgetWord()
+                out.append(.speak(.start))
             case .volume(let c, let next)? where now >= next:
                 out.append(.run(c)); owners[b] = .volume(c, next: now + Self.volumeEvery)
             default: break

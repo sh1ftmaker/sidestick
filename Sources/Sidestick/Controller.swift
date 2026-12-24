@@ -9,8 +9,8 @@ final class Controller {
     var onInput: () -> Void = {}
     var onChange: () -> Void = {}
     var vibrates = true
-    /// Buttons pressed since the last read, so a tap shorter than one frame is never lost.
-    private var tapped: Set<PadButton> = []
+    var isPaused = false { didSet { tapped.clear() } }
+    private var tapped = TapLatch()
     private var haptics: CHHapticEngine?
     private var light: (Float, Float, Float)?
 
@@ -26,7 +26,7 @@ final class Controller {
         center.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] n in self?.attach(n.object as? GCController) }
         center.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] n in
             guard let self, let gone = n.object as? GCController, gone === device else { return }
-            device = nil; haptics = nil; light = nil; tapped = []
+            device = nil; haptics = nil; light = nil; tapped.clear()
             onChange()
             attach(GCController.controllers().first { $0 !== gone })
         }
@@ -42,7 +42,7 @@ final class Controller {
         pad.buttonOptions?.preferredSystemGestureState = .disabled
         pad.valueChangedHandler = { [weak self] _, _ in
             guard let self else { return }
-            tapped.formUnion(buttons())
+            tapped.note(buttons(), paused: isPaused)
             onInput()
         }
         onChange()
@@ -64,19 +64,18 @@ final class Controller {
     }
 
     /// Whether anything is being touched. While paused, only the two stick buttons matter.
-    func isActive(whilePaused paused: Bool) -> Bool {
+    var isActive: Bool {
         guard let c = device, let p = c.extendedGamepad else { return false }
-        let b = buttons().union(tapped)
-        if paused { return b.isSuperset(of: [.l3, .r3]) }
-        return !b.isEmpty || vec(p.leftThumbstick).length > 0.1 || vec(p.rightThumbstick).length > 0.1 || p.leftTrigger.value > 0.05 || p.rightTrigger.value > 0.05
+        let b = buttons()
+        if isPaused { return b.isSuperset(of: [.l3, .r3]) }
+        return !b.isEmpty || !tapped.isEmpty || vec(p.leftThumbstick).length > 0.1 || vec(p.rightThumbstick).length > 0.1 || p.leftTrigger.value > 0.05 || p.rightTrigger.value > 0.05
             || finger(c.physicalInputProfile.dpads[GCInputDualShockTouchpadOne]) != nil || finger(c.physicalInputProfile.dpads[GCInputDualShockTouchpadTwo]) != nil
     }
 
     func read() -> PadState {
         var s = PadState()
         guard let c = device, let p = c.extendedGamepad else { return s }
-        s.buttons = buttons().union(tapped)
-        tapped = []
+        s.buttons = tapped.take(buttons())
         s.left = vec(p.leftThumbstick); s.right = vec(p.rightThumbstick)
         s.l2 = Double(p.leftTrigger.value); s.r2 = Double(p.rightTrigger.value)
         s.touch1 = finger(c.physicalInputProfile.dpads[GCInputDualShockTouchpadOne])

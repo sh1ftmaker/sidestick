@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon.HIToolbox
 import IOKit.pwr_mgt
 import QuartzCore
@@ -17,16 +18,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var engine = Engine()
     private let settings = Settings(), controller = Controller(), injector = Injector(), screen = ScreenReader()
     private lazy var commands = Commands(injector, screen)
-    private let keyboard = Overlay(), wheel = Overlay(), guide = Overlay(), notice = Overlay(), ping = Overlay()
+    private let keyboard = Overlay(), wheel = Overlay(), speech = Overlay(), guide = Overlay(), notice = Overlay(), ping = Overlay()
 
     private var item: NSStatusItem!
     private var link: CADisplayLink?
     private var lastTick = 0.0, quietSince = 0.0, lastAwake = -100.0
     private var trusted = false, setup: SetupWindow?, trustTimer: Timer?
 
-    private var pause: Pause?
+    private var pause: Pause? { didSet { controller.isPaused = pause != nil } }
     private var takenOver: pid_t?               // a game the user chose to control with Sidestick anyway
     private var shownKeyboard: KeyboardState?, shownWheel: WheelState?
+    private var typingAt = CGPoint.zero, lastLook = 0.0       // where the text box is, if the app will not say
+    private var speaking: SpeakState?, shownSpeech: SpeakState?, listener: AnyObject?
     private var suggestedFor = "", volume: Int?, volumeUntil = 0.0
     private var guideOpen = false, swallow = false
     private var lastAim = 0.0, aimedAt = CGPoint(x: -1, y: -1)
@@ -74,6 +77,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func applySettings() {
         engine.config.pointerSpeed = 1500 * Settings.speeds[min(max(settings.pointerSpeed, 0), 2)].factor
         engine.config.scrollSpeed = 2400 * Settings.speeds[min(max(settings.scrollSpeed, 0), 2)].factor
+        if #available(macOS 26, *) {} else { engine.config.canSpeak = false }
         engine.config.steadyOverButtons = settings.steady
         engine.config.naturalScroll = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
         controller.vibrates = settings.vibration
@@ -112,7 +116,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func controllerChanged() {
         journal.notice("controller: \(self.controller.device == nil ? "none" : self.controller.name, privacy: .public)")
         if controller.device != nil {
-            say("gamecontroller.fill", "\(controller.name) connected", trusted ? "Hold R1 for commands, △ to type" : "Waiting for permission to control this Mac")
+            say("gamecontroller.fill", "\(controller.name) connected", trusted ? engine.config.canSpeak ? "Hold R1 for commands, tap △ to type, hold △ to speak" : "Hold R1 for commands, △ to type" : "Waiting for permission to control this Mac")
             appCameForward(NSWorkspace.shared.frontmostApplication)
         } else {
             letGo()
@@ -125,6 +129,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func dressController() {
         guard trusted, pause == nil else { controller.setTriggerClick(false); controller.setLight(0.03, 0.03, 0.04); return }
         controller.setTriggerClick(settings.triggerClick && engine.mode != .keyboard)
+        if speaking != nil { controller.setLight(1, 0.05, 0.05); return }
         switch engine.mode {
         case .pointer: controller.setLight(0.05, 0.25, 1)
         case .keyboard: controller.setLight(0.55, 0.1, 1)
@@ -180,7 +185,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if now - lastTick > 0.25 { stayAwake(now); tick(now) }
             return
         }
-        guard controller.isActive(whilePaused: pause != nil) else { return }
+        guard controller.isActive else { return }
         quietSince = now
         link?.isPaused = false
         if link == nil { tick(now) }
@@ -189,7 +194,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func frame(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
         tick(now)
-        if engine.needsTicks || controller.isActive(whilePaused: pause != nil) || volume != nil { quietSince = now } else if now - quietSince > 0.5 { l.isPaused = true }
+        if engine.needsTicks || controller.isActive || volume != nil { quietSince = now } else if now - quietSince > 0.5 { l.isPaused = true }
     }
 
     private func tick(_ now: Double) {
@@ -206,6 +211,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if volume != nil, now > volumeUntil { volume = nil }
         suggest()
         aim(now)
+        if shownKeyboard != nil || speaking != nil, now - lastLook > 0.3 { lastLook = now; keepClear() }
         if engine.mode != mode { dressController(); journal.notice("mode: \(String(describing: self.engine.mode), privacy: .public)") }
         drawOverlays()
     }
@@ -226,12 +232,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .mouse(let b, let down):
                 injector.mouse(b, down, at: now)
                 if down { journal.notice("click: \(String(describing: b), privacy: .public)") }
+                if b == .left, engine.mode == .keyboard { typingAt = injector.pointer; lookSoon() }
                 if b == .left { down ? (leftDownAt = injector.pointer) : clicked() }
             case .key(let k, let m, let phase): injector.key(k, m, phase)
             case .type(let s, let m): injector.type(s, m)
             case .erase(let n): injector.erase(n)
             case .switcher(let s): injector.switcher(s)
             case .feel(let f): controller.feel(f)
+            case .speak(let step): speak(step)
             case .paused(let on): pauseChanged(on)
             case .run(let c):
                 journal.notice("command: \(c.rawValue, privacy: .public)")
@@ -253,9 +261,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let p = injector.pointer
         guard hypot(p.x - from.x, p.y - from.y) < 4 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-            self?.screen.focus { [weak self] isField, caret in
+            self?.screen.focus { [weak self] f in
                 // Only when the click landed in the field that has focus.
-                guard let self, isField, let caret, engine.mode == .pointer, abs(caret.midY - p.y) < 40 else { return }
+                guard let self, f.isField, let box = f.box, engine.mode == .pointer, box.insetBy(dx: -8, dy: -8).contains(p) else { return }
                 engine.openKeyboard()
                 dressController(); drawOverlays()
             }
@@ -283,44 +291,137 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var wantedScale: CGFloat { settings.large ? 1.4 : 1 }
 
     private func drawOverlays() {
-        if engine.mode == .keyboard {
+        // Speech takes the keyboard's place while it listens.
+        if engine.mode == .keyboard, speaking == nil {
             let s = KeyboardState(layer: engine.layer, petal: engine.petal, stick: engine.petal == nil && engine.stick.length < 0.12 ? Vec() : engine.stick,
-                                  latch: engine.latch, word: suggestedFor, suggestions: engine.suggestions, chosen: engine.suggestionIndex)
-            if s != shownKeyboard, let on = NSScreen.underPointer {
-                let opening = shownKeyboard == nil, scale = on.scale(for: KeyboardView.size, wanted: wantedScale)
-                shownKeyboard = s
-                keyboard.update(KeyboardView(state: s), size: KeyboardView.size, scale: scale)
-                if opening { placeKeyboard(on, scale) }
-            }
+                                  latch: engine.latch, word: suggestedFor, suggestions: engine.suggestions, chosen: engine.suggestionIndex, canSpeak: engine.config.canSpeak)
+            if s != shownKeyboard { open(keyboard, KeyboardView(state: s), KeyboardView.size, first: shownKeyboard == nil); shownKeyboard = s }
         } else if shownKeyboard != nil { shownKeyboard = nil; keyboard.hide() }
+
+        if let s = speaking {
+            if s != shownSpeech { open(speech, SpeakView(state: s), SpeakView.size, first: shownSpeech == nil); shownSpeech = s }
+        } else if shownSpeech != nil { shownSpeech = nil; speech.hide() }
 
         if engine.mode == .wheel {
             let s = WheelState(page: engine.page, slot: engine.slot, volume: volume)
             if s != shownWheel, let on = NSScreen.underPointer {
-                let opening = shownWheel == nil, scale = on.scale(for: WheelView.size, wanted: wantedScale)
+                let opening = shownWheel == nil
                 shownWheel = s
-                wheel.update(WheelView(state: s), size: WheelView.size, scale: scale)
-                if opening { wheel.show(size: WheelView.size, scale: scale, at: .centre, on: on) }
+                wheel.scale = on.scale(for: WheelView.size, wanted: wantedScale)
+                wheel.update(WheelView(state: s), size: WheelView.size)
+                if opening { wheel.show(at: .centre, on: on) }
             }
         } else if shownWheel != nil { shownWheel = nil; wheel.hide() }
     }
 
-    /// Bottom of the screen, unless that would cover the text being typed.
-    private func placeKeyboard(_ on: NSScreen, _ scale: CGFloat) {
-        keyboard.show(size: KeyboardView.size, scale: scale, at: .bottom, on: on)
-        screen.focus { [weak self] _, caret in
-            guard let self, engine.mode == .keyboard, let caret, let primary = NSScreen.screens.first else { return }
-            let y = primary.frame.height - caret.midY, floor = on.visibleFrame.minY
-            let covered = caret.height < 200 && y < floor + KeyboardView.size.height * scale + 40 && y > floor - 40
-            if covered { keyboard.show(size: KeyboardView.size, scale: scale, at: .top, on: on) }
+    private func open(_ overlay: Overlay, _ view: some View, _ size: CGSize, first: Bool) {
+        overlay.update(view, size: size)
+        guard first else { return }
+        typingAt = injector.pointer         // most likely the box was just clicked
+        lookSoon()
+        // A busy app can take a while to answer. Do not wait for it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in if !overlay.isShown { self?.place(ScreenReader.Focus()) } }
+    }
+
+    /// Looks for the text box now, and again shortly: focus settles a moment after a click, and some apps are slow to answer.
+    private func lookSoon() {
+        keepClear()
+        for wait in [0.15, 0.5, 1.2] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.keepClear() } }
+    }
+
+    /// Moves the keyboard or the speech panel off whatever is being typed into.
+    private func keepClear() {
+        guard engine.mode == .keyboard || speaking != nil else { return }
+        screen.focus { [weak self] in self?.place($0) }
+    }
+
+    private func place(_ f: ScreenReader.Focus) {
+        guard let primary = NSScreen.screens.first?.frame.height else { return }
+        let isSpeech = speaking != nil
+        guard isSpeech || engine.mode == .keyboard else { return }
+        func up(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: primary - r.maxY, width: r.width, height: r.height) }
+        let spot = up((f.caret ?? CGRect(origin: typingAt, size: .zero)).insetBy(dx: -240, dy: -34))
+        let look = f.box.map(up) ?? spot
+        guard let on = NSScreen.screens.max(by: { $0.frame.intersection(look).size.area < $1.frame.intersection(look).size.area }) else { return }
+        var avoid = [spot]
+        // Half a screen of text cannot be kept clear, so then only the line with the cursor counts.
+        if let box = f.box.map(up), box.height < on.visibleFrame.height * 0.5 { avoid.insert(box, at: 0) }
+        let overlay = isSpeech ? speech : keyboard, size = isSpeech ? SpeakView.size : KeyboardView.size
+        let scale = on.scale(for: size, wanted: wantedScale), full = CGSize(width: size.width * scale, height: size.height * scale)
+        let to = Placement.frame(size: full, in: on.visibleFrame, avoid: avoid, window: f.window.map(up), current: overlay.isShown ? overlay.frame : nil)
+        guard !overlay.isShown || to != overlay.frame else { return }
+        overlay.scale = to.width / size.width
+        overlay.show(in: to)
+        journal.notice("placed by \(f.box != nil ? "text box" : "pointer", privacy: .public), clear: \(!avoid.contains { $0.intersects(to) })")
+    }
+
+    // MARK: Speech
+
+    private func speak(_ step: SpeakStep) {
+        guard #available(macOS 26, *) else { return }
+        switch step {
+        case .start:
+            guard speaking == nil else { return }           // still writing the last one
+            if IsSecureEventInputEnabled() { return say("lock.fill", "Speaking is off in password fields", "Tap △ to type it instead") }
+            switch Listener.microphone {
+            case .authorized: break
+            case .notDetermined:
+                AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { [weak self] in if ok { self?.say("mic.fill", "Ready to listen", "Hold △ and speak") } } }
+                return
+            default:
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                return say("mic.slash.fill", "Sidestick cannot use the microphone", "Turn it on in the list that just opened")
+            }
+            MainActor.assumeIsolated {
+                let l = Listener()
+                l.onChange = { [weak self] words, level, fetching in
+                    guard let self, speaking != nil, speaking?.step != .writing else { return }
+                    if speaking?.step == .starting { controller.feel(.bump) }          // the cue to start talking
+                    speaking = SpeakState(step: fetching ? .fetching : .listening, words: words, level: (level * 12).rounded() / 12)
+                    drawOverlays()
+                }
+                speaking = SpeakState()
+                if let problem = l.start() { speaking = nil; return say("mic.slash.fill", problem, nil) }
+                listener = l
+            }
+            journal.notice("speech: listening")
+        case .finish:
+            guard let l = listener as? Listener else { return }
+            listener = nil
+            speaking?.step = .writing; speaking?.level = 0
+            Task { @MainActor [weak self] in
+                let outcome = await l.finish()
+                guard let self else { return }
+                speaking = nil
+                switch outcome {
+                case .text(let t): write(t)
+                case .nothing: say("mic", "Didn't catch that", "Hold △ while you speak")
+                case .failed(let why): say("exclamationmark.triangle.fill", why, nil)
+                }
+                journal.notice("speech: done")
+                dressController(); drawOverlays()
+            }
+        case .cancel:
+            (listener as? Listener).map { l in MainActor.assumeIsolated { l.cancel() } }
+            listener = nil; speaking = nil
+        }
+        dressController(); drawOverlays()
+    }
+
+    /// Types what was said, with a space first when it follows straight on from other text.
+    private func write(_ text: String) {
+        screen.focus { [weak self] f in
+            guard let self, pause == nil, !IsSecureEventInputEnabled() else { return }
+            let joined = f.before.map { !$0.isWhitespace && !"([{\"'“‘/@#".contains($0) } ?? false
+            injector.type((joined ? " " : "") + text)
         }
     }
 
     private func showGuide() {
         guard let on = NSScreen.underPointer else { return }
-        let scale = on.scale(for: GuideView.size, wanted: wantedScale)
-        guide.update(GuideView(), size: GuideView.size, scale: scale)
-        guide.show(size: GuideView.size, scale: scale, at: .centre, on: on)
+        guide.scale = on.scale(for: GuideView.size, wanted: wantedScale)
+        guide.update(GuideView(), size: GuideView.size)
+        guide.show(at: .centre, on: on)
         guideOpen = true
         swallow = true          // whatever opened it must be let go first
         // A real mouse click or key closes it too.
@@ -337,9 +438,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func say(_ symbol: String, _ title: String, _ detail: String?) {
         guard let on = NSScreen.underPointer else { return }
         let v = NoticeView(notice: Notice(symbol: symbol, title: title, detail: detail))
-        let size = NSHostingView(rootView: v).fittingSize, scale = on.scale(for: size, wanted: wantedScale)
-        notice.update(v, size: size, scale: scale)
-        notice.show(size: size, scale: scale, at: .top, on: on)
+        let size = NSHostingView(rootView: v).fittingSize
+        notice.scale = on.scale(for: size, wanted: wantedScale)
+        notice.update(v, size: size)
+        notice.show(at: .top, on: on)
         noticeTurn += 1
         let mine = noticeTurn
         DispatchQueue.main.asyncAfter(deadline: .now() + (detail == nil ? 1.6 : 3)) { [weak self] in if self?.noticeTurn == mine { self?.notice.hide() } }
@@ -350,8 +452,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             guard let self, let on = NSScreen.underPointer else { return }
             let size = CGSize(width: 190, height: 190)
-            ping.update(PingView().id(UUID()), size: size, scale: 1)
-            ping.show(size: size, scale: 1, at: .point(NSEvent.mouseLocation), on: on)
+            ping.update(PingView().id(UUID()), size: size)
+            ping.show(at: .point(NSEvent.mouseLocation), on: on)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.ping.hide() }
         }
     }
@@ -414,6 +516,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(i)
     }
 }
+
+extension CGSize { var area: CGFloat { width * height } }
 
 final class ActionItem: NSMenuItem {
     private let run: () -> Void

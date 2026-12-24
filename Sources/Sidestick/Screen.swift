@@ -37,19 +37,43 @@ final class ScreenReader {
         }
     }
 
-    /// The focused control: whether it is a one-line text field, and where typing will appear.
-    func focus(_ answer: @escaping (_ isField: Bool, _ caret: CGRect?) -> Void) {
+    struct Focus {
+        var isField = false             // a one-line text field
+        var isText = false              // anything that takes typing
+        var box: CGRect?, caret: CGRect?, window: CGRect?
+        var before: Character?          // what is just left of the cursor
+    }
+    private var woken: Set<pid_t> = []
+
+    /// The text box that has the focus and where in it typing will appear.
+    func focus(_ answer: @escaping (Focus) -> Void) {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         queue.async { [self] in
-            guard let e = Self.element(system, kAXFocusedUIElementAttribute) else { return DispatchQueue.main.async { answer(false, nil) } }
-            let isField = Self.textFields.contains(Self.string(e, kAXRoleAttribute) ?? "")
-            var caret = Self.frame(e)
-            var range: CFTypeRef?, bounds: CFTypeRef?
-            if AXUIElementCopyAttributeValue(e, kAXSelectedTextRangeAttribute as CFString, &range) == .success, let range,
-               AXUIElementCopyParameterizedAttributeValue(e, kAXBoundsForRangeParameterizedAttribute as CFString, range, &bounds) == .success, let bounds {
-                var r = CGRect.zero
-                if AXValueGetValue(bounds as! AXValue, .cgRect, &r), r.height > 0, r.origin != .zero { caret = r }
+            var f = Focus()
+            var e = Self.element(system, kAXFocusedUIElementAttribute)
+            if e == nil, let front { e = Self.element(AXUIElementCreateApplication(front), kAXFocusedUIElementAttribute) }
+            let role = e.flatMap { Self.string($0, kAXRoleAttribute) } ?? ""
+            f.isField = Self.textFields.contains(role)
+            f.isText = f.isField || role == "AXTextArea"
+            if let e, f.isText {
+                f.box = Self.frame(e)
+                f.window = Self.element(e, kAXWindowAttribute).flatMap(Self.frame)
+                if let range = Self.value(e, kAXSelectedTextRangeAttribute) {
+                    if let b = Self.asked(e, kAXBoundsForRangeParameterizedAttribute, range), CFGetTypeID(b) == AXValueGetTypeID() {
+                        var r = CGRect.zero
+                        if AXValueGetValue(b as! AXValue, .cgRect, &r), r.height > 0, r.origin != .zero, f.box?.insetBy(dx: -20, dy: -20).intersects(r) != false { f.caret = r }
+                    }
+                    var place = CFRange()
+                    if CFGetTypeID(range) == AXValueGetTypeID(), AXValueGetValue(range as! AXValue, .cfRange, &place), place.location > 0 {
+                        var one = CFRange(location: place.location - 1, length: 1)
+                        if let v = AXValueCreate(.cfRange, &one) { f.before = (Self.asked(e, kAXStringForRangeParameterizedAttribute, v) as? String)?.last }
+                    }
+                }
+            } else if let front, woken.insert(front).inserted {
+                // Apps built on Electron describe their contents only once asked. The next look will find the box.
+                AXUIElementSetAttributeValue(AXUIElementCreateApplication(front), "AXManualAccessibility" as CFString, kCFBooleanTrue)
             }
-            DispatchQueue.main.async { answer(isField, caret) }
+            DispatchQueue.main.async { answer(f) }
         }
     }
 
@@ -90,6 +114,10 @@ final class ScreenReader {
     private static func value(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
         var v: CFTypeRef?
         return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    private static func asked(_ e: AXUIElement, _ name: String, _ with: CFTypeRef) -> CFTypeRef? {
+        var v: CFTypeRef?
+        return AXUIElementCopyParameterizedAttributeValue(e, name as CFString, with, &v) == .success ? v : nil
     }
     private static func string(_ e: AXUIElement, _ name: String) -> String? { value(e, name) as? String }
     private static func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {

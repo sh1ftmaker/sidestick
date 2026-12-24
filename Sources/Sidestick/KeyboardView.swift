@@ -2,7 +2,7 @@ import SidestickCore
 import SwiftUI
 
 struct KeyboardState: Equatable {
-    var layer = Layer.lower, petal: Int?, stick = Vec(), latch: Modifiers = [], word = "", suggestions: [String] = [], chosen = 0
+    var layer = Layer.lower, petal: Int?, stick = Vec(), latch: Modifiers = [], word = "", suggestions: [String] = [], chosen = 0, canSpeak = true
 }
 
 struct KeyboardView: View {
@@ -61,6 +61,12 @@ struct KeyboardView: View {
                     Text("Tilt to a petal, then press the matching button")
                         .font(Style.font(15)).foregroundStyle(Style.quiet).fixedSize(horizontal: false, vertical: true)
                 }.padding(.top, 4)
+                if state.canSpeak {
+                    HStack(spacing: 8) {
+                        Glyph(kind: .face(1), size: 28)
+                        Text("Hold to speak instead").font(Style.font(15)).foregroundStyle(Style.quiet)
+                    }.padding(.top, 4)
+                }
             } else {
                 ForEach(Array(state.suggestions.prefix(3).enumerated()), id: \.offset) { i, s in
                     HStack(spacing: 8) {

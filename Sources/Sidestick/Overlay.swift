@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A click-through window above everything, including full-screen apps, that never takes focus.
 final class Overlay {
-    enum Place { case centre, bottom, top, point(CGPoint) }
+    enum Place { case centre, top, point(CGPoint) }
     private let panel: NSPanel
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
     private(set) var isShown = false
@@ -20,20 +20,38 @@ final class Overlay {
         panel.contentView = host
     }
 
-    func update(_ view: some View, size: CGSize, scale: CGFloat) {
-        host.rootView = AnyView(view.scaleEffect(scale).frame(width: size.width * scale, height: size.height * scale))
-    }
+    /// Size on screen compared with the design size.
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { draw() } } }
+    private var content = AnyView(EmptyView()), size = CGSize.zero
+    private var fullSize: CGSize { CGSize(width: size.width * scale, height: size.height * scale) }
+    /// Where the overlay is, or is sliding to.
+    private(set) var frame = CGRect.zero
 
-    func show(size: CGSize, scale: CGFloat, at place: Place, on screen: NSScreen) {
-        let s = CGSize(width: size.width * scale, height: size.height * scale), v = screen.visibleFrame
+    func update(_ view: some View, size: CGSize) {
+        content = AnyView(view); self.size = size
+        draw()
+    }
+    private func draw() { host.rootView = AnyView(content.scaleEffect(scale).frame(width: fullSize.width, height: fullSize.height)) }
+
+    func show(at place: Place, on screen: NSScreen) {
+        let s = fullSize, v = screen.visibleFrame
         let origin: CGPoint = switch place {
         case .centre: CGPoint(x: v.midX - s.width / 2, y: v.midY - s.height / 2)
-        case .bottom: CGPoint(x: v.midX - s.width / 2, y: v.minY + 24)
         case .top: CGPoint(x: v.midX - s.width / 2, y: v.maxY - s.height - 24)
         case .point(let p): CGPoint(x: p.x - s.width / 2, y: p.y - s.height / 2)
         }
-        panel.setFrame(CGRect(origin: origin, size: s), display: true)
+        show(in: CGRect(origin: origin, size: s))
+    }
+
+    func show(in target: CGRect) {
         turn += 1
+        let slides = isShown && frame.size == target.size
+        frame = target
+        if slides {
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.2; $0.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut); panel.animator().setFrame(target, display: true) }
+            return
+        }
+        panel.setFrame(target, display: true)
         if !isShown {
             isShown = true
             panel.alphaValue = 0
@@ -50,7 +68,8 @@ final class Overlay {
         fade(to: 0, 0.13) { [weak self] in
             guard let self, turn == mine else { return }
             panel.orderOut(nil)
-            host.rootView = AnyView(EmptyView())
+            content = AnyView(EmptyView())
+            draw()
         }
     }
 

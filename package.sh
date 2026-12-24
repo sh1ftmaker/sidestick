@@ -34,6 +34,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Sidestick writes down what you say while you hold the triangle button. The sound never leaves this Mac.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
@@ -45,6 +46,8 @@ if [[ "$1" == --install ]]; then
   osascript -e 'if application id "app.sidestick.mac" is running then tell application id "app.sidestick.mac" to quit' 2>/dev/null || true
   rm -rf /Applications/Sidestick.app
   ditto "$app" /Applications/Sidestick.app
+  # The old build's permission does not fit the new one. Clear it so the switch works on the first try.
+  tccutil reset Accessibility app.sidestick.mac >/dev/null || true
   open /Applications/Sidestick.app
   echo "Installed. macOS asks for the Accessibility permission again after every new build."
 fi

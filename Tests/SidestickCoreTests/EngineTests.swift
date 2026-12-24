@@ -188,6 +188,40 @@ func without(_ events: [Event]) -> [Event] { events.filter { if case .feel = $0 
     }
 }
 
+@Suite struct Speaking {
+    @Test func holdingTriangleSpeaksAndTappingTypes() {
+        var r = Rig(); r.down(.triangle)
+        #expect(r.run(0.2).isEmpty)
+        #expect(r.run(0.2) == [.speak(.start)] && r.engine.isSpeaking)
+        #expect(r.run(2).isEmpty)
+        #expect(r.up(.triangle) == [.speak(.finish)] && r.engine.mode == .pointer)
+        r.tap(.triangle); #expect(r.engine.mode == .keyboard)
+    }
+    @Test func speakingKeepsTheKeyboardOpen() {
+        var r = Rig(); r.tap(.triangle); r.down(.triangle); #expect(r.run(0.4) == [.speak(.start)])
+        #expect(r.up(.triangle) == [.speak(.finish)] && r.engine.mode == .keyboard)
+    }
+    @Test func circleCancelsAndNothingElseGetsThrough() {
+        var r = Rig(); r.down(.triangle); r.run(0.4)
+        #expect((r.tap(.cross) + r.tap(.options) + r.tap(.r1) + r.tap(.l1)).isEmpty)
+        #expect(without(r.tap(.circle)) == [.speak(.cancel)])
+        #expect(r.up(.triangle).isEmpty && !r.engine.isSpeaking)
+    }
+    @Test func pausingStopsListening() {
+        var r = Rig(); r.down(.triangle); r.run(0.4)
+        #expect(r.engine.setPaused(true).contains(.speak(.cancel)) && !r.engine.isSpeaking)
+    }
+    @Test func withoutSpeechAHoldIsJustAPress() {
+        var r = Rig(); r.engine.config.canSpeak = false; r.down(.triangle)
+        #expect(r.run(1).isEmpty); r.up(.triangle); #expect(r.engine.mode == .keyboard)
+    }
+    @Test func pressesInAGameNeverFireLater() {
+        var t = TapLatch(); t.note([.cross], paused: false); #expect(t.take([]) == [.cross]); #expect(t.take([]) == [])
+        t.note([.square, .cross, .triangle], paused: true); #expect(t.take([]) == [])
+        t.note([.cross], paused: false); t.note([], paused: true); #expect(t.isEmpty)
+    }
+}
+
 @Suite struct Wheels {
     @Test func releaseRunsTheChosenCommand() {
         var r = Rig(); r.down(.r1); r.pad.right = Vec(0, 1); r.run(0.1)
@@ -275,6 +309,8 @@ func without(_ events: [Event]) -> [Event] { events.filter { if case .feel = $0 
                 case .key(let k, _, .up): balance[k.rawValue, default: 0] -= 1
                 case .switcher(.open): command += 1
                 case .switcher(.choose), .switcher(.cancel): command -= 1
+                case .speak(.start): balance["speech", default: 0] += 1
+                case .speak: balance["speech", default: 0] -= 1
                 default: break
                 }
             }

@@ -14,6 +14,8 @@ import SwiftUI
     save("keyboard-word", KeyboardView(state: KeyboardState(petal: 1, stick: Vec(0.7, 0.7), word: "hel", suggestions: ["hello", "help", "held"], chosen: 1)))
     save("keyboard-symbols", KeyboardView(state: KeyboardState(layer: .symbols, petal: 3, stick: Vec(0.7, -0.7))))
     save("keyboard-latch", KeyboardView(state: KeyboardState(latch: [.command, .shift])))
+    save("speak", SpeakView(state: SpeakState(step: .listening, words: "Can you move the meeting to Thursday", level: 0.7)))
+    save("speak-start", SpeakView(state: SpeakState(step: .listening)))
     save("wheel", WheelView(state: WheelState()))
     save("wheel-window", WheelView(state: WheelState(page: 2, slot: 2)))
     save("wheel-system", WheelView(state: WheelState(page: 3, slot: 0)))
