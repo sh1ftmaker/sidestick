@@ -92,3 +92,7 @@ Turn off its desktop layout in Steam > Settings > Controller.
 | `Tests` | Plays scripted controller input and checks what comes out, without touching the real pointer |
 
 `./test.sh` runs the tests. To change the wheel, edit `Sources/SidestickCore/Layout.swift`; for the keyboard, `Sources/SidestickCore/Keyboard.swift`.
+
+## License
+
+[MIT](LICENSE)
