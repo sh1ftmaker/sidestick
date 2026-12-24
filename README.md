@@ -1,0 +1,70 @@
+# Sidestick
+
+Control a Mac entirely with a PS5 controller: pointer, clicks, scrolling, typing, app switching, windows, tabs and volume.
+Sidestick is a native menu bar app with no dependencies.
+
+![Every control on one page](docs/guide.png)
+
+## Install
+
+You need macOS 14 or later and Apple's Command Line Tools (`xcode-select --install`).
+
+```bash
+git clone https://github.com/sh1ftmaker/sidestick.git && cd sidestick && ./package.sh --install
+```
+
+1. Pair the controller: hold **Create** and **PS** until the light flashes, then pick it in System Settings > Bluetooth.
+2. Sidestick asks for the Accessibility permission. macOS requires it before an app may move the pointer and press keys.
+3. To start it with your Mac, choose **Open at Login** from its menu bar icon.
+
+The app is signed only for the machine that built it, so macOS asks for the permission again after each new build.
+If the switch is already on but nothing moves, remove Sidestick from the list and add it again.
+
+## Pointing
+
+The left stick is slow near the centre and quick at the rim. Hold the rim for long trips across the screen.
+Squeeze **L2** to slow down for small targets. The pointer also slows by itself over buttons and links, but not when you sweep past them.
+The touchpad works like a small trackpad.
+
+## Typing
+
+△ opens the flower keyboard. Tilt the left stick to a petal, then press the button whose position and colour match the letter.
+Nothing depends on aiming at tiny keys, so with practice you can type without looking.
+
+![The flower keyboard finishing a word](docs/keyboard-word.png)
+
+- **✕** with the stick at rest accepts the highlighted word. **R3** moves to the next one.
+- **L3** adds ⌘, ⌥, ⌃ or ⇧⌘ to the next key, so any shortcut is within reach.
+- Clicking a one-line text field opens the keyboard for you.
+- Words come from the dictionary built into macOS. They are off in password fields, and nothing you type is stored or sent.
+
+## Commands
+
+Hold **R1**, tilt either stick, let go. Press **✕** instead to repeat a command without closing the wheel, for example Undo.
+D-pad left and right turn the page; up and down change the volume.
+
+![The command wheel](docs/wheel-window.png)
+
+## Games
+
+Sidestick steps aside when a game comes to the front, including Windows games running through Wine, and returns when you leave it.
+Hold **L3 + R3** at any time to pause or resume it yourself. To choose for a particular app, use **Always Pause in…** in the menu.
+
+If the pointer moves twice as far as it should, or clicks double up, Steam is also turning the controller into a mouse.
+Turn off its desktop layout in Steam > Settings > Controller.
+
+## Limits
+
+- Sidestick starts after you log in, so the login screen still needs a keyboard.
+- Its overlays cannot appear over the lock screen.
+- The PS button belongs to macOS. Create is shared with it: set its actions in System Settings > Game Controllers.
+
+## Code
+
+| Path | What it does |
+| --- | --- |
+| `Sources/SidestickCore` | The control scheme as pure logic: controller readings in, events out |
+| `Sources/Sidestick` | Reads the controller, posts events, draws the overlays |
+| `Tests` | Plays scripted controller input and checks what comes out, without touching the real pointer |
+
+`./test.sh` runs the tests. To change what the wheel or keyboard contains, edit `Sources/SidestickCore/Layout.swift`.
