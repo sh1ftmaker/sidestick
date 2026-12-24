@@ -8,7 +8,7 @@ enum Style {
     static let text = Color(red: 0.94, green: 0.95, blue: 0.97)
     static let quiet = Color(red: 0.66, green: 0.69, blue: 0.76)
     static let accent = Color(red: 0.42, green: 0.66, blue: 1.0)
-    // Face buttons, in petal order: square, triangle, circle, cross.
+    // Face buttons, in the order square, triangle, circle, cross.
     static let face = [Color(red: 0.96, green: 0.62, blue: 0.82), Color(red: 0.42, green: 0.86, blue: 0.72),
                        Color(red: 1.0, green: 0.50, blue: 0.47), Color(red: 0.52, green: 0.72, blue: 1.0)]
     static let faceSymbols = ["square", "triangle", "circle", "xmark"]
@@ -52,7 +52,7 @@ struct Glyph: View {
     }
 }
 
-/// Eight-way wedge used behind the chosen petal or command.
+/// Eight-way wedge used behind the chosen command.
 struct Wedge: Shape {
     var index: Int
     var inner: CGFloat, outer: CGFloat
