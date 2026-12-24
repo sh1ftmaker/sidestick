@@ -3,13 +3,13 @@ import Testing
 @testable import Sidestick
 
 @Suite struct PlacementTests {
-    let area = CGRect(x: 0, y: 70, width: 1470, height: 850), size = CGSize(width: 712, height: 372)
+    let area = CGRect(x: 0, y: 70, width: 1470, height: 850), size = KeyboardView.size
     func place(_ avoid: [CGRect], window: CGRect? = nil, current: CGRect? = nil) -> CGRect {
         Placement.frame(size: size, in: area, avoid: avoid, window: window, current: current)
     }
     @Test func staysAtTheBottomWhenTheBoxIsAbove() {
         let r = place([CGRect(x: 400, y: 700, width: 500, height: 40)])
-        #expect(r.minY == 94 && abs(r.midX - 735) < 1)
+        #expect(r.minY == 94 && abs(r.midX - 735) < 1 && r.size == size)
     }
     @Test func movesUpForAChatBoxAtTheBottom() {
         let box = CGRect(x: 300, y: 90, width: 800, height: 120)
@@ -34,7 +34,7 @@ import Testing
         #expect(!place([editor, line]).intersects(line))
     }
     @Test func staysPutUntilItIsInTheWay() {
-        let now = CGRect(origin: CGPoint(x: 379, y: 524), size: size)
+        let now = CGRect(origin: CGPoint(x: 345, y: 534), size: size)
         #expect(place([CGRect(x: 400, y: 200, width: 300, height: 40)], current: now) == now)
         #expect(place([CGRect(x: 400, y: 600, width: 300, height: 40)], current: now) != now)
     }
@@ -42,6 +42,6 @@ import Testing
         // Spotlight: the field is at the top of a window whose results reach down.
         let window = CGRect(x: 435, y: 300, width: 600, height: 420), field = CGRect(x: 450, y: 670, width: 570, height: 40)
         let r = place([field], window: window), i = r.intersection(window)
-        #expect((i.isNull ? 0 : i.width * i.height) < 712 * 372 * 0.5)
+        #expect((i.isNull ? 0 : i.width * i.height) < size.width * size.height * 0.5)
     }
 }

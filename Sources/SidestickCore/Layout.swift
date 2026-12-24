@@ -14,26 +14,6 @@ public enum Key: String, Sendable { case enter, tab, escape, delete, left, right
 
 public enum MouseButton: Sendable { case left, right, middle }
 
-/// The flower keyboard: eight petals clockwise from the top, four characters each,
-/// in the order square, triangle, circle, cross.
-public enum Layer: Int, CaseIterable, Sendable {
-    case lower, upper, symbols, more
-
-    public var petals: [[String]] {
-        switch self {
-        case .lower: return Self.letters
-        case .upper: return Self.capitals
-        case .symbols: return Self.symbolPetals
-        case .more: return Self.morePetals
-        }
-    }
-    private static let letters = split("abcd efgh ijkl mnop qrst uvwx yz,. ?!'-")
-    private static let capitals = split("ABCD EFGH IJKL MNOP QRST UVWX YZ;: /@\"_")
-    private static let symbolPetals = split("1234 5678 90., @#$% &*() -_=+ /\\:; \"'?!")
-    private static let morePetals = split("[]{} <>|~ `^°§ €£¥¢ “”‘’ –—…• ©®™¶ ¿¡×÷")
-    private static func split(_ s: String) -> [[String]] { s.split(separator: " ").map { $0.map(String.init) } }
-}
-
 public enum Command: String, CaseIterable, Sendable {
     case copy, paste, redo, find, selectAll, save, undo, cut
     case addressBar, newTab, forward, nextTab, reload, previousTab, back, closeTab

@@ -11,7 +11,7 @@ import Testing
 }
 
 @MainActor @Suite(.serialized) struct Output {
-    /// Feeds every character on the flower keyboard into a real text view and reads back what it shows.
+    /// Feeds every character on the on-screen keyboard into a real text view and reads back what it shows.
     @Test func everyCharacterArrivesInATextView() {
         _ = NSApplication.shared
         let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100)), c = Catcher()
@@ -19,7 +19,8 @@ import Testing
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
         window.contentView = view
         window.makeFirstResponder(view)
-        for text in Layer.allCases.flatMap({ $0.petals.flatMap { $0 } }) + [" "] {
+        let caps = [(false, false), (false, true), (true, false)].flatMap { p in (1...4).flatMap { Board.row($0, symbols: p.0, shift: p.1) } }
+        for text in caps.compactMap({ if case .char(let c) = $0.cap { c } else { nil } }) + [" "] {
             view.string = ""; c.events = []
             c.injector.type(text)
             for e in c.events { if let n = NSEvent(cgEvent: e), n.type == .keyDown { view.insertText(n.characters ?? "", replacementRange: NSRange(location: NSNotFound, length: 0)) } }

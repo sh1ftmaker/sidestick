@@ -128,7 +128,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The light bar shows the mode: blue pointer, violet keyboard, amber wheel, faint while paused.
     private func dressController() {
         guard trusted, pause == nil else { controller.setTriggerClick(false); controller.setLight(0.03, 0.03, 0.04); return }
-        controller.setTriggerClick(settings.triggerClick && engine.mode != .keyboard)
+        controller.setTriggerClick(settings.triggerClick)
         if speaking != nil { controller.setLight(1, 0.05, 0.05); return }
         switch engine.mode {
         case .pointer: controller.setLight(0.05, 0.25, 1)
@@ -293,8 +293,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func drawOverlays() {
         // Speech takes the keyboard's place while it listens.
         if engine.mode == .keyboard, speaking == nil {
-            let s = KeyboardState(layer: engine.layer, petal: engine.petal, stick: engine.petal == nil && engine.stick.length < 0.12 ? Vec() : engine.stick,
-                                  latch: engine.latch, word: suggestedFor, suggestions: engine.suggestions, chosen: engine.suggestionIndex, canSpeak: engine.config.canSpeak)
+            let b = engine.board
+            let s = KeyboardState(rows: (0..<Board.rows).map(b.cells), focus: b.focus, waiting: b.waiting, latch: b.latch, shifted: b.isShifted, locked: b.shift == .locked,
+                                  symbols: b.symbols, suggestions: engine.suggestions, canSpeak: engine.config.canSpeak)
             if s != shownKeyboard { open(keyboard, KeyboardView(state: s), KeyboardView.size, first: shownKeyboard == nil); shownKeyboard = s }
         } else if shownKeyboard != nil { shownKeyboard = nil; keyboard.hide() }
 

@@ -10,10 +10,14 @@ import SwiftUI
         guard let i = r.cgImage, let d = NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:]) else { return }
         try? d.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
     }
-    save("keyboard", KeyboardView(state: KeyboardState()))
-    save("keyboard-word", KeyboardView(state: KeyboardState(petal: 1, stick: Vec(0.7, 0.7), word: "hel", suggestions: ["hello", "help", "held"], chosen: 1)))
-    save("keyboard-symbols", KeyboardView(state: KeyboardState(layer: .symbols, petal: 3, stick: Vec(0.7, -0.7))))
-    save("keyboard-latch", KeyboardView(state: KeyboardState(latch: [.command, .shift])))
+    func board(_ focus: Spot, _ waiting: Spot, symbols: Bool = false, shift: Bool = false, latch: Modifiers = [], _ words: [String] = []) -> KeyboardView {
+        KeyboardView(state: KeyboardState(rows: (0..<Board.rows).map { Board.row($0, symbols: symbols, shift: shift, suggestions: words.count) }, focus: focus, waiting: waiting,
+                                          latch: latch, shifted: shift, locked: false, symbols: symbols, suggestions: words, canSpeak: true))
+    }
+    save("keyboard", board(Spot(3, 3), Spot(3, 8)))
+    save("keyboard-word", board(Spot(3, 9), Spot(2, 3), ["hello", "help", "helpful"]))
+    save("keyboard-shift", board(Spot(5, 5), Spot(3, 8), shift: true, latch: .command))
+    save("keyboard-symbols", board(Spot(2, 4), Spot(3, 8), symbols: true))
     save("speak", SpeakView(state: SpeakState(step: .listening, words: "Can you move the meeting to Thursday", level: 0.7)))
     save("speak-start", SpeakView(state: SpeakState(step: .listening)))
     save("wheel", WheelView(state: WheelState()))

@@ -4,7 +4,7 @@ import Testing
 /// Plays controller input through the engine at 60 frames a second.
 struct Rig {
     var engine = Engine(), pad = PadState(), t = 100.0
-    var log: [Event] = []
+    var log: [Event] = [], flicks = 0
 
     @discardableResult mutating func run(_ seconds: Double = 1.0 / 60) -> [Event] {
         var out: [Event] = []
@@ -15,12 +15,35 @@ struct Rig {
     @discardableResult mutating func down(_ b: PadButton) -> [Event] { pad.buttons.insert(b); return run() }
     @discardableResult mutating func up(_ b: PadButton) -> [Event] { pad.buttons.remove(b); return run() }
     @discardableResult mutating func tap(_ b: PadButton) -> [Event] { down(b) + up(b) }
-    /// Types with the flower keyboard, the way a thumb would.
-    mutating func write(_ petal: Int, _ b: PadButton) {
-        let a = Double(petal) * .pi / 4
-        pad.left = Vec(sin(a), cos(a)); run(0.05)
-        tap(b)
-        pad.left = Vec(); run(0.2)
+    /// One flick of a stick and back, the way a thumb would.
+    mutating func flick(_ h: Keyboard.Hand, _ v: Vec) {
+        if h == .left { pad.left = v } else { pad.right = v }
+        run(0.05)
+        if h == .left { pad.left = Vec() } else { pad.right = Vec() }
+        run(0.04)
+        flicks += 1
+    }
+    /// Moves the highlight to a key. With one stick only the left is used, as on most consoles.
+    mutating func reach(_ row: Int, _ col: Int, oneStick: Bool = false) {
+        let h: Keyboard.Hand = oneStick || col < Board.middle ? .left : .right
+        if engine.board.hand != h { if engine.board.waiting == Spot(row, col) { flick(h, Vec(0.45, 0)) } }
+        for _ in 0..<20 {
+            let f = engine.board.hand == h ? engine.board.focus : engine.board.waiting
+            if engine.board.hand == h, f.row == row, engine.board.cell.columns.contains(col) { return }
+            if f.row != row { flick(h, Vec(0, f.row > row ? 1 : -1)) } else { flick(h, Vec(f.col > col ? -1 : 1, 0)) }
+        }
+    }
+    mutating func write(_ text: String, with b: PadButton = .cross, oneStick: Bool = false) {
+        for c in text.map(String.init) {
+            if c == " " { tap(.triangle); continue }
+            guard let (row, col) = find(c) else { continue }
+            reach(row, col, oneStick: oneStick)
+            if b == .r2 { pad.r2 = 1; run(); pad.r2 = 0; run() } else { tap(b) }
+        }
+    }
+    func find(_ c: String) -> (Int, Int)? {
+        for r in 1..<Board.rows { if let k = engine.board.cells(r).first(where: { $0.cap == .char(c) }) { return (r, k.col) } }
+        return nil
     }
     var typed: String {
         log.reduce(into: "") { s, e in
@@ -133,58 +156,93 @@ func without(_ events: [Event]) -> [Event] { events.filter { if case .feel = $0 
 }
 
 @Suite struct Typing {
-    @Test func everyCharacterIsOnTheRightPetal() {
-        var r = Rig(); r.tap(.triangle); r.run(0.1)
-        // h i on the flower: petal 1 is e f g h, petal 2 is i j k l; square triangle circle cross.
-        r.write(1, .cross); r.write(2, .square)
-        #expect(r.typed == "hi")
-        r.pad.l2 = 1; r.write(0, .square); r.pad.l2 = 0
-        r.pad.r2 = 1; r.write(0, .square); r.pad.r2 = 0
-        r.tap(.r1)
-        #expect(r.typed == "hiA1 ")
+    func open() -> Rig { var r = Rig(); r.tap(.triangle); r.run(0.1); r.log = []; return r }
+
+    @Test func aSentenceWithBothThumbs() {
+        var r = open(); r.write("the quick brown fox jumps over the lazy dog"); #expect(r.typed == "the quick brown fox jumps over the lazy dog")
+        r = open(); r.write("hello world", with: .r2); #expect(r.typed == "hello world")
     }
-    @Test func theAlphabetAndDigitsAreAllThere() {
-        for layer in Layer.allCases { #expect(layer.petals.count == 8 && layer.petals.allSatisfy { $0.count == 4 }) }
-        let all = Layer.allCases.flatMap { $0.petals.flatMap { $0 } }.joined()
-        for v in 33...126 { let c = Character(UnicodeScalar(v)!); #expect(all.contains(c), "missing \(c)") }
+    @Test func oneStickReachesEveryKeyToo() {
+        var r = open(); r.write("please open my mail", oneStick: true); #expect(r.typed == "please open my mail")
     }
-    @Test func earlyReleaseStillTypes() {
-        var r = Rig(); r.tap(.triangle); r.pad.left = Vec(0, 1); r.run(0.05); r.pad.left = Vec(); r.run(0.05)
-        r.tap(.square)
-        #expect(r.typed == "a" && r.engine.mode == .keyboard)
+    @Test func theDirectionPadWorksAsWell() {
+        var r = open(); r.tap(.right); r.tap(.up); r.tap(.cross); #expect(r.typed == "r")
+        #expect(!r.log.contains { if case .key = $0 { true } else { false } })
     }
-    @Test func acceptingASuggestionFinishesTheWord() {
-        var r = Rig(); r.tap(.triangle); r.write(1, .cross); r.write(1, .square)      // "he"
-        #expect(r.engine.word == "he")
-        r.engine.suggestions = ["hello", "help"]
-        r.tap(.r3); #expect(r.engine.suggestionIndex == 1)
-        r.tap(.cross)
-        #expect(r.typed == "help " && r.engine.word == "")
-        r.write(6, .circle)                                                           // ","
-        #expect(r.typed == "help,")
+    @Test func twoThumbsTakeFewerMoves() {
+        var two = open(), one = open(); let text = "can you move the meeting to thursday please"
+        two.write(text); one.write(text, oneStick: true)
+        print("FLICKS per letter: two sticks \(Double(two.flicks) / Double(text.count)), one stick \(Double(one.flicks) / Double(text.count))")
+        #expect(two.typed == text && one.typed == text && Double(two.flicks) < Double(one.flicks) * 0.85)
     }
-    @Test func correctionReplacesTheWord() {
-        var r = Rig(); r.tap(.triangle); r.write(1, .cross); r.write(4, .circle)      // "hs"
-        r.engine.suggestions = ["His"]; r.tap(.cross)
-        #expect(r.typed == "His ")
+    @Test func everyCharacterCanBeTyped() {
+        let all = [(false, false), (false, true), (true, false)].flatMap { p in (1...4).flatMap { Board.row($0, symbols: p.0, shift: p.1) } }.compactMap { if case .char(let c) = $0.cap { c } else { nil } }
+        for v in 33...126 { let c = String(UnicodeScalar(v)!); #expect(all.contains(c), "missing \(c)") }
     }
-    @Test func latchedCommandMakesAShortcut() {
-        var r = Rig(); r.tap(.triangle); r.tap(.l3); r.log = []
-        r.write(0, .circle)
-        #expect(without(r.log) == [.type("c", .command)] && r.engine.latch == [])
+    @Test func rowsLineUp() {
+        for (s, h) in [(false, false), (false, true), (true, false)] { for r in 1..<Board.rows {
+            let row = Board.row(r, symbols: s, shift: h)
+            #expect(row.first?.col == 0 && row.last?.columns.upperBound == Board.columns)
+            for (a, b) in zip(row, row.dropFirst()) { #expect(a.columns.upperBound == b.col) }
+        } }
     }
-    @Test func backspaceRepeats() {
-        var r = Rig(); r.tap(.triangle); r.log = []; r.down(.l1); r.run(1); r.up(.l1)
+    @Test func shiftHeldTappedAndLocked() {
+        var r = open(); r.pad.l2 = 1; r.run(); r.write("AB"); r.pad.l2 = 0; r.run(0.1); r.write("c")
+        #expect(r.typed == "ABc")
+        r.pad.l2 = 1; r.run(); r.pad.l2 = 0; r.run(0.6); r.write("Dd"); #expect(r.typed == "ABcDd")
+        for _ in 0..<2 { r.pad.l2 = 1; r.run(); r.pad.l2 = 0; r.run(0.1) }
+        r.write("EFG"); #expect(r.typed == "ABcDdEFG" && r.engine.board.shift == .locked)
+        r.pad.l2 = 1; r.run(); r.pad.l2 = 0; r.run(); r.write("h"); #expect(r.typed == "ABcDdEFGh")
+    }
+    @Test func symbolsPage() {
+        var r = open(); r.tap(.l3); r.write("{"); r.tap(.l3); r.write("a"); #expect(r.typed == "{a")
+    }
+    @Test func commandKeyMakesAShortcut() {
+        var r = open(); r.reach(5, 3); r.tap(.cross); #expect(r.engine.board.latch == .command); r.log = []
+        r.write("c"); #expect(without(r.log) == [.type("c", .command)] && r.engine.board.latch == [])
+    }
+    @Test func everydayButtons() {
+        var r = open()
+        #expect(r.tap(.square) == [.key(.delete, [], .down), .key(.delete, [], .up)])
+        #expect(r.tap(.options) == [.key(.enter, [], .down), .key(.enter, [], .up)])
+        #expect(r.tap(.l1) == [.key(.left, [], .down), .key(.left, [], .up)])
+        r.pad.l2 = 1; r.run(); #expect(r.tap(.r1) == [.key(.right, .shift, .down), .key(.right, .shift, .up)]); r.pad.l2 = 0; r.run()
+        #expect(!r.engine.board.isShifted)
+        r.log = []; r.tap(.circle); #expect(r.engine.mode == .pointer && r.typed == "")
+    }
+    @Test func deleteRepeats() {
+        var r = open(); r.down(.square); r.run(1); r.up(.square)
         #expect(r.log.filter { $0 == .key(.delete, [], .again) }.count > 8 && r.log.last == .key(.delete, [], .up))
     }
-    @Test func pointerStickDoesNotMoveThePointer() {
-        var r = Rig(); r.tap(.triangle); r.pad.left = Vec(1, 0)
-        #expect(distance(r.run(0.5)) == Vec())
+    @Test func spaceKeepsItsPlaceWhenTypingFast() {
+        var r = open(); r.write("a"); r.down(.triangle); r.pad.buttons.insert(.cross); r.run(); r.up(.cross); r.up(.triangle)
+        #expect(r.typed == "a a")
     }
-    @Test func triangleClosesOnlyWhenNoPetalIsChosen() {
-        var r = Rig(); r.tap(.triangle); r.write(0, .triangle)
-        #expect(r.typed == "b" && r.engine.mode == .keyboard)
-        r.tap(.triangle); #expect(r.engine.mode == .pointer)
+    @Test func aRestingThumbDoesNotStealTheHighlight() {
+        var r = open(); r.pad.right = Vec(0.4, 0); r.run(0.1); #expect(r.engine.board.hand == .right)
+        r.pad.left = Vec(1, 0); r.run(); #expect(r.engine.board.hand == .left)
+        r.run(0.2); #expect(r.engine.board.hand == .left && r.engine.board.focus == Spot(3, 4))
+        r.pad.right = Vec(1, 0); r.run(); r.run(0.6); #expect(r.engine.board.hand == .right)
+    }
+    @Test func aWobblyThumbGoesStraight() {
+        var r = open(); r.pad.right = Vec(0.8, 0.1); r.run(); r.pad.right = Vec(0.75, 0.62); r.run(0.1); r.pad.right = Vec(0.7, 0.66); r.run(0.1)
+        #expect(r.engine.board.focus == Spot(3, 9))
+    }
+    @Test func suggestionsByButtonOrHighlight() {
+        var r = open(); r.write("he"); #expect(r.engine.word == "he")
+        r.engine.suggestions = ["hello", "help"]
+        r.tap(.r3); #expect(r.typed == "hello " && r.engine.word == "")
+        r.write(","); #expect(r.typed == "hello,")
+        r = open(); r.write("he"); r.engine.suggestions = ["hello", "help", "held"]
+        r.reach(1, 4); r.flick(.left, Vec(0, 1)); #expect(r.engine.board.cell.cap == .suggestion(1))
+        r.tap(.cross); #expect(r.typed == "help " && r.engine.board.focus.row > 0)
+    }
+    @Test func correctionReplacesTheWord() {
+        var r = open(); r.write("teh"); r.engine.suggestions = ["the"]; r.tap(.r3); #expect(r.typed == "the ")
+    }
+    @Test func sticksDoNotMoveThePointer() {
+        var r = open(); r.pad.left = Vec(1, 0); r.pad.right = Vec(0, 1)
+        let e = r.run(0.5); #expect(distance(e) == Vec() && scrolled(e) == Vec())
     }
 }
 
@@ -196,6 +254,7 @@ func without(_ events: [Event]) -> [Event] { events.filter { if case .feel = $0 
         #expect(r.run(2).isEmpty)
         #expect(r.up(.triangle) == [.speak(.finish)] && r.engine.mode == .pointer)
         r.tap(.triangle); #expect(r.engine.mode == .keyboard)
+        #expect(r.tap(.triangle) == [.type(" ", [])] && r.engine.mode == .keyboard)
     }
     @Test func speakingKeepsTheKeyboardOpen() {
         var r = Rig(); r.tap(.triangle); r.down(.triangle); #expect(r.run(0.4) == [.speak(.start)])

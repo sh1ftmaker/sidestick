@@ -28,16 +28,30 @@ The touchpad works like a small trackpad.
 
 ## Typing
 
-Tap △ to open the flower keyboard. Tilt the left stick to a petal, then press the button whose position and colour match the letter.
-Nothing depends on aiming at tiny keys, so with practice you can type without looking.
+Tap △ to open the keyboard. It is the QWERTY layout you already know, in straight columns.
+Each stick covers its own half: tilt to move the highlight, then press **✕** or **R2** to type. One stick or the D-pad can also reach every key.
 
-![The flower keyboard finishing a word](docs/keyboard-word.png)
+![Typing with suggested words](docs/keyboard-word.png)
 
-- **✕** with the stick at rest accepts the highlighted word. **R3** moves to the next one.
-- **L3** adds ⌘, ⌥, ⌃ or ⇧⌘ to the next key, so any shortcut is within reach.
+The other buttons are printed on the keys they press:
+
+| Button | Key |
+| --- | --- |
+| □ | Delete |
+| △ | Space |
+| ☰ (Options) | Return |
+| L2 | Shift. Hold it, tap it for one letter, or tap twice to lock |
+| L1, R1 | Move the cursor left or right. Add L2 to select |
+| L3 | Symbols |
+| R3 | Accept the first suggested word |
+| ○ | Close |
+
+- For a shortcut, choose ⌘, ⌥ or ⌃ first and then the letter.
 - Clicking a one-line text field opens the keyboard for you.
 - The keyboard stays off the box you are typing in. It moves when you go to another box, and shrinks a little if space is tight.
 - Words come from the dictionary built into macOS. They are off in password fields, and nothing you type is stored or sent.
+
+The design follows a [Microsoft Research study](https://www.microsoft.com/en-us/research/?p=304250) in which first-time users were fastest on a split QWERTY keyboard with one stick for each half.
 
 ## Speaking
 
@@ -77,4 +91,4 @@ Turn off its desktop layout in Steam > Settings > Controller.
 | `Sources/Sidestick` | Reads the controller, posts events, draws the overlays |
 | `Tests` | Plays scripted controller input and checks what comes out, without touching the real pointer |
 
-`./test.sh` runs the tests. To change what the wheel or keyboard contains, edit `Sources/SidestickCore/Layout.swift`.
+`./test.sh` runs the tests. To change the wheel, edit `Sources/SidestickCore/Layout.swift`; for the keyboard, `Sources/SidestickCore/Keyboard.swift`.

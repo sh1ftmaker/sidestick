@@ -36,18 +36,14 @@ public struct Engine: Sendable {
     public var config = EngineConfig()
     /// Set by the app while the pointer is over something clickable.
     public var overTarget = false
-    public var suggestions: [String] = [] { didSet { if suggestions != oldValue { suggestionIndex = 0 } } }
+    public var suggestions: [String] = [] { didSet { board.suggestions = suggestions.count } }
 
     public private(set) var mode = Mode.pointer
     public private(set) var isPaused = false
     public private(set) var isSpeaking = false
-    public private(set) var layer = Layer.lower
-    public private(set) var latch: Modifiers = []
+    public private(set) var board = Keyboard()
     public private(set) var word = ""
-    public private(set) var suggestionIndex = 0
     public private(set) var page = 0
-    public private(set) var stick = Vec()
-    public var petal: Int? { petals.value }
     public var slot: Int? { slots.value }
 
     /// Who a held button belongs to. A press always ends the way it began, even if the mode changed meanwhile.
@@ -56,7 +52,9 @@ public struct Engine: Sendable {
         case key(Key, Modifiers, next: Double)
         case volume(Command, next: Double)
         case tap(Command?)
-        case text(since: Double)         // triangle: a tap is the keyboard, a hold is speech
+        case text(since: Double)         // triangle: a tap is the keyboard, or a space in it; a hold is speech
+        case step(Int, Int, next: Double)
+        case shift
         case speaking
         case wheel, switcher, spent
     }
@@ -65,7 +63,7 @@ public struct Engine: Sendable {
     private var previous: Set<PadButton> = []
     private var last: Double?
     private var chordSince: Double?, chordDone = false, chordTouched = false
-    private var petals = SectorPicker(grace: 0.12), slots = SectorPicker(grace: 0.15)
+    private var steps = [Stepper(), Stepper()], touched = [false, false], slots = SectorPicker(grace: 0.15)
     private var leftMotion = StickMotion(), rightMotion = StickMotion(), touch = TouchMotion()
     private var autoSpaced = false
     private var flickNext = 0.0
@@ -74,13 +72,12 @@ public struct Engine: Sendable {
 
     public static let speakHold = 0.3
     static let repeatDelay = 0.38, repeatEvery = 0.05, volumeEvery = 0.09
-    static let latches: [Modifiers] = [[], .command, .option, .control, [.command, .shift]]
     public static let pauseHold = 0.6
 
     public init() {}
 
     /// True while there is something to do even if the controller sends nothing new.
-    public var needsTicks: Bool { !owners.isEmpty || !previous.isEmpty || chordSince != nil || petals.value != nil || slots.value != nil }
+    public var needsTicks: Bool { !owners.isEmpty || !previous.isEmpty || chordSince != nil || slots.value != nil }
 
     // MARK: Step
 
@@ -96,7 +93,6 @@ public struct Engine: Sendable {
         for b in PadButton.allCases where previous.contains(b) && !buttons.contains(b) { release(b, &out) }
         if isPaused { return out }
 
-        layer = buttons.contains(.l2) ? (buttons.contains(.r2) ? .more : .upper) : (buttons.contains(.r2) ? .symbols : .lower)
         arm(&pad, reading)
         choose(pad, now, &out)
         for b in PadButton.allCases where buttons.contains(b) && !previous.contains(b) { press(b, pad, now, &out) }
@@ -155,8 +151,8 @@ public struct Engine: Sendable {
         }
         // Buttons still physically down must be let go before they count again.
         mode = .pointer
-        latch = []; forgetWord()
-        petals.reset(); slots.reset(); leftMotion.reset(); rightMotion.reset(); touch.reset()
+        board = Keyboard(); forgetWord()
+        slots.reset(); leftMotion.reset(); rightMotion.reset(); touch.reset()
         return out
     }
 
@@ -168,6 +164,11 @@ public struct Engine: Sendable {
             if b == .circle { isSpeaking = false; out += [.speak(.cancel), .feel(.off)] }
             owners[b] = .spent
             return
+        }
+        if mode == .keyboard, b != .triangle, case .text? = owners[.triangle] {
+            // A quick typist presses the next key before letting go of space.
+            owners[.triangle] = .spent
+            character(" ", &out)
         }
         // The same everywhere.
         switch b {
@@ -204,25 +205,45 @@ public struct Engine: Sendable {
     }
 
     private mutating func pressKeyboard(_ b: PadButton, _ pad: PadState, _ now: Double, _ out: inout [Event]) {
-        let position: Int? = [.square: 0, .triangle: 1, .circle: 2, .cross: 3][b]
-        if let position, let petal = petals.value { character(layer.petals[petal][position], &out); return }
         switch b {
+        case .cross, .r2: use(board.cell.cap, b, now, &out)
+        case .square: use(.key(.delete), b, now, &out)
         case .triangle: owners[b] = .text(since: now)
-        case .cross: acceptSuggestion(&out)
-        case .square: forgetWord(); key(.tab, b, now, &out)
-        case .circle: forgetWord(); key(.escape, b, now, &out)
-        case .l1:
-            if latch.isEmpty, !word.isEmpty { word.removeLast() }
-            autoSpaced = false
-            key(.delete, b, now, &out)
-        case .r1: character(" ", &out)
-        case .options: forgetWord(); key(.enter, b, now, &out)
-        case .up: forgetWord(); key(.up, b, now, &out)
-        case .down: forgetWord(); key(.down, b, now, &out)
-        case .left: forgetWord(); key(.left, b, now, &out)
-        case .right: forgetWord(); key(.right, b, now, &out)
+        case .circle: closeKeyboard(); out.append(.feel(.off))
+        case .options: use(.key(.enter), b, now, &out)
+        case .l1: use(.key(.left), b, now, &out)
+        case .r1: use(.key(.right), b, now, &out)
+        case .l2: board.pressShift(); owners[b] = .shift
+        case .up: step(0, -1, b, now, &out)
+        case .down: step(0, 1, b, now, &out)
+        case .left: step(-1, 0, b, now, &out)
+        case .right: step(1, 0, b, now, &out)
         case .pad: forgetWord(); hold(pad.touch2 == nil ? .left : .right, b, &out)
         default: break
+        }
+    }
+
+    private mutating func step(_ dx: Int, _ dy: Int, _ b: PadButton, _ now: Double, _ out: inout [Event]) {
+        board.move(dx, dy)
+        owners[b] = .step(dx, dy, next: now + Stepper.delay)
+        out.append(.feel(.tick))
+    }
+
+    /// Presses a key of the on-screen keyboard.
+    private mutating func use(_ cap: Cap, _ b: PadButton, _ now: Double, _ out: inout [Event]) {
+        switch cap {
+        case .char(let c): character(c, &out)
+        case .space: character(" ", &out)
+        case .shift: board.tapShift(at: now)
+        case .caps: board.shift = board.shift == .locked ? .off : .locked
+        case .symbols: board.symbols.toggle()
+        case .modifier(let m): board.latch.formSymmetricDifference(m)
+        case .suggestion(let i): acceptSuggestion(i, &out)
+        case .key(let k):
+            if k == .delete, board.latch.isEmpty { if !word.isEmpty { word.removeLast() }; autoSpaced = false } else { forgetWord() }
+            // Holding shift with an arrow selects text, as on any keyboard.
+            if board.shiftHeld, k != .delete { board.latch.insert(.shift); board.shiftUsed = true }
+            key(k, b, now, &out)
         }
     }
 
@@ -266,11 +287,10 @@ public struct Engine: Sendable {
         case .tap(let command):
             guard !cancelled, !chordTouched else { return }
             if b == .r3 {
-                if mode == .keyboard { nextSuggestion(&out) } else if mode == .pointer { out += [.mouse(.middle, true), .mouse(.middle, false)] }
+                if mode == .keyboard { acceptSuggestion(0, &out) } else if mode == .pointer { out += [.mouse(.middle, true), .mouse(.middle, false)] }
             } else if let command { run(command, &out) } else if mode == .keyboard {
-                let i = Self.latches.firstIndex(of: latch) ?? 0
-                latch = Self.latches[(i + 1) % Self.latches.count]
-                out.append(.feel(.tick))
+                board.symbols.toggle()
+                out.append(.feel(.bump))
             }
         case .wheel:
             guard mode == .wheel else { return }
@@ -282,13 +302,13 @@ public struct Engine: Sendable {
             out.append(.switcher(cancelled ? .cancel : .choose))
         case .text:
             guard !cancelled else { return }
-            if mode == .pointer { openKeyboard() } else if mode == .keyboard { closeKeyboard() } else { return }
-            out.append(.feel(.bump))
+            if mode == .pointer { openKeyboard(); out.append(.feel(.bump)) } else if mode == .keyboard { character(" ", &out) }
+        case .shift: board.releaseShift(at: last ?? 0)
         case .speaking:
             guard isSpeaking else { return }
             isSpeaking = false
             out.append(.speak(cancelled ? .cancel : .finish))
-        case .volume, .spent: break
+        case .volume, .step, .spent: break
         }
     }
 
@@ -300,8 +320,8 @@ public struct Engine: Sendable {
     }
 
     private mutating func key(_ k: Key, _ b: PadButton, _ now: Double, _ out: inout [Event]) {
-        let mods = latch
-        latch = []
+        let mods = mode == .keyboard ? board.latch : []
+        if mode == .keyboard { board.latch = [] }
         out.append(.key(k, mods, .down))
         let repeating = k != .escape && k != .enter && k != .tab
         owners[b] = .key(k, mods, next: repeating ? now + Self.repeatDelay : .infinity)
@@ -317,8 +337,11 @@ public struct Engine: Sendable {
             case .text(let since)? where config.canSpeak && now - since >= Self.speakHold && (mode == .pointer || mode == .keyboard):
                 owners[b] = .speaking
                 isSpeaking = true
-                latch = []; forgetWord()
+                board.latch = []; forgetWord()
                 out.append(.speak(.start))
+            case .step(let dx, let dy, let next)? where now >= next && mode == .keyboard:
+                board.move(dx, dy)
+                out.append(.feel(.tick)); owners[b] = .step(dx, dy, next: now + Stepper.every)
             case .volume(let c, let next)? where now >= next:
                 out.append(.run(c)); owners[b] = .volume(c, next: now + Self.volumeEvery)
             default: break
@@ -338,23 +361,25 @@ public struct Engine: Sendable {
     /// Opens the keyboard unless something else is in progress.
     public mutating func openKeyboard() {
         guard !isPaused, mode != .switcher else { return }
-        slots.reset(); petals.reset(); leftMotion.reset()
-        latch = []; forgetWord()
+        slots.reset(); leftMotion.reset()
+        board = Keyboard(); forgetWord()
         mode = .keyboard
     }
 
     public mutating func closeKeyboard() {
         guard mode == .keyboard else { return }
         mode = .pointer
-        petals.reset(); latch = []; forgetWord()
+        forgetWord()
     }
 
     public mutating func forgetWord() { word = ""; suggestions = []; autoSpaced = false }
 
     private mutating func character(_ c: String, _ out: inout [Event]) {
-        if !latch.isEmpty {
-            out.append(.type(c, latch))
-            latch = []; forgetWord()
+        // Shift for one letter waits through a space: it is meant for the next letter.
+        defer { if c == " ", board.latch.isEmpty { board.shiftUsed = true } else { board.typed() } }
+        if !board.latch.isEmpty {
+            out.append(.type(c, board.isShifted ? board.latch.union(.shift) : board.latch))
+            forgetWord()
             return
         }
         // "word " + "," becomes "word," when the space came from a suggestion.
@@ -364,15 +389,9 @@ public struct Engine: Sendable {
         if c.allSatisfy(\.isLetter) || (!word.isEmpty && "'’-".contains(c)) { word += c } else { word = ""; suggestions = [] }
     }
 
-    private mutating func nextSuggestion(_ out: inout [Event]) {
-        guard suggestions.count > 1 else { return }
-        suggestionIndex = (suggestionIndex + 1) % suggestions.count
-        out.append(.feel(.tick))
-    }
-
-    private mutating func acceptSuggestion(_ out: inout [Event]) {
-        guard !word.isEmpty, suggestions.indices.contains(suggestionIndex) else { return }
-        let s = suggestions[suggestionIndex]
+    private mutating func acceptSuggestion(_ i: Int, _ out: inout [Event]) {
+        guard !word.isEmpty, suggestions.indices.contains(i) else { return }
+        let s = suggestions[i]
         if s.hasPrefix(word) {
             out.append(.type(String(s.dropFirst(word.count)) + " ", []))
         } else {
@@ -388,12 +407,21 @@ public struct Engine: Sendable {
     private mutating func choose(_ pad: PadState, _ now: Double, _ out: inout [Event]) {
         switch mode {
         case .keyboard:
-            stick = pad.left
-            let before = petals.value
-            petals.update(pad.left, at: now)
-            if let p = petals.value, p != before { out.append(.feel(.tick)) }
+            guard !isSpeaking else { return }
+            for (i, v) in [pad.left, pad.right].enumerated() {
+                // A light touch brings the highlight over to that stick; a real push moves it.
+                let hand = Keyboard.Hand(rawValue: i)!
+                var moved = false
+                if v.length < 0.2 { touched[i] = false } else if v.length > 0.3, !touched[i] { touched[i] = true; moved = board.take(hand) }
+                // A stick that is merely still held must not pull the highlight back.
+                if let s = steps[i].update(v, at: now), !s.again || board.hand == hand {
+                    _ = board.take(hand)
+                    board.move(s.dx, s.dy); moved = true
+                }
+                if moved { out.append(.feel(.tick)) }
+            }
         case .wheel:
-            stick = pad.left.length > pad.right.length ? pad.left : pad.right
+            let stick = pad.left.length > pad.right.length ? pad.left : pad.right
             let before = slots.value
             slots.update(stick, at: now)
             if let s = slots.value, s != before { out.append(.feel(.tick)) }
@@ -403,7 +431,7 @@ public struct Engine: Sendable {
                 out.append(.switcher(x > 0 ? .next : .previous))
                 flickNext = now + 0.24
             }
-        case .pointer: stick = Vec()
+        case .pointer: break
         }
     }
 
@@ -419,8 +447,11 @@ public struct Engine: Sendable {
             if config.steadyOverButtons, overTarget, fine > 0.9 { k *= 0.45 + 0.55 * min(max((amount - 0.55) / 0.35, 0), 1) }
             travel = Vec(v.x, -v.y) * k
         }
-        let (s, _) = rightMotion.velocity(pad.right, at: now)
-        scroll = Vec(-s.x, s.y) * (config.scrollSpeed * fine * dt)
+        // In the keyboard the right stick chooses keys, so scrolling is left to the touchpad.
+        if mode == .pointer {
+            let (s, _) = rightMotion.velocity(pad.right, at: now)
+            scroll = Vec(-s.x, s.y) * (config.scrollSpeed * fine * dt)
+        }
 
         let t = touch.update(pad.touch1, pad.touch2, pressed: buttons.contains(.pad), dt: dt, at: now)
         travel = travel + Vec(t.move.x, -t.move.y) * (fine * config.pointerSpeed / 1500)
