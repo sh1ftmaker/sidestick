@@ -19,6 +19,7 @@ import SwiftUI
     save("keyboard-shift", board(Spot(5, 5), Spot(3, 8), shift: true, latch: .command))
     save("keyboard-symbols", board(Spot(2, 4), Spot(3, 8), symbols: true))
     save("speak", SpeakView(state: SpeakState(step: .listening, words: "Can you move the meeting to Thursday", level: 0.7)))
+    save("speak-writing", SpeakView(state: SpeakState(step: .writing)))
     save("speak-start", SpeakView(state: SpeakState(step: .listening)))
     save("wheel", WheelView(state: WheelState()))
     save("wheel-window", WheelView(state: WheelState(page: 2, slot: 2)))

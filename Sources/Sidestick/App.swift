@@ -29,7 +29,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var takenOver: pid_t?               // a game the user chose to control with Sidestick anyway
     private var shownKeyboard: KeyboardState?, shownWheel: WheelState?
     private var typingAt = CGPoint.zero, lastLook = 0.0       // where the text box is, if the app will not say
-    private var speaking: SpeakState?, shownSpeech: SpeakState?, listener: AnyObject?
+    private var speaking: SpeakState?, shownSpeech: SpeakState?, dictation: AnyObject?
     private var suggestedFor = "", volume: Int?, volumeUntil = 0.0
     private var guideOpen = false, swallow = false
     private var lastAim = 0.0, aimedAt = CGPoint(x: -1, y: -1)
@@ -364,7 +364,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .start:
             guard speaking == nil else { return }           // still writing the last one
             if IsSecureEventInputEnabled() { return say("lock.fill", "Speaking is off in password fields", "Tap △ to type it instead") }
-            switch Listener.microphone {
+            switch Microphone.permission {
             case .authorized: break
             case .notDetermined:
                 AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { [weak self] in if ok { self?.say("mic.fill", "Ready to listen", "Hold △ and speak") } } }
@@ -374,37 +374,30 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return say("mic.slash.fill", "Sidestick cannot use the microphone", "Turn it on in the list that just opened")
             }
             MainActor.assumeIsolated {
-                let l = Listener()
-                l.onChange = { [weak self] words, level, fetching in
-                    guard let self, speaking != nil, speaking?.step != .writing else { return }
-                    if speaking?.step == .starting { controller.feel(.bump) }          // the cue to start talking
-                    speaking = SpeakState(step: fetching ? .fetching : .listening, words: words, level: (level * 12).rounded() / 12)
-                    drawOverlays()
+                let d = Dictation(from: Microphone())
+                d.onChange = { [weak self, weak d] in
+                    guard let self, let d, dictation === d else { return }
+                    speaking = d.state
+                    engine.isWriting = d.state?.step == .writing
+                    dressController(); drawOverlays()
                 }
-                speaking = SpeakState()
-                if let problem = l.start() { speaking = nil; return say("mic.slash.fill", problem, nil) }
-                listener = l
-            }
-            journal.notice("speech: listening")
-        case .finish:
-            guard let l = listener as? Listener else { return }
-            listener = nil
-            speaking?.step = .writing; speaking?.level = 0
-            Task { @MainActor [weak self] in
-                let outcome = await l.finish()
-                guard let self else { return }
-                speaking = nil
-                switch outcome {
-                case .text(let t): write(t)
-                case .nothing: say("mic", "Didn't catch that", "Hold △ while you speak")
-                case .failed(let why): say("exclamationmark.triangle.fill", why, nil)
+                d.onReady = { [weak self] in journal.notice("speech: listening"); self?.controller.feel(.bump) }        // the cue to start talking
+                d.onEnd = { [weak self] outcome in
+                    guard let self else { return }
+                    switch outcome {
+                    case .text(let t): write(t); journal.notice("speech: done")
+                    case .tooSoon: say("mic", "Hold △ a little longer", "Talk after the bump, then let go"); journal.notice("speech: let go too soon")
+                    case .nothing: say("mic", "Didn't catch that", "Hold △ while you speak"); journal.notice("speech: nothing heard")
+                    case .failed(let why): say("exclamationmark.triangle.fill", why, "Hold △ to try again"); journal.notice("speech: \(why, privacy: .public)")
+                    }
                 }
-                journal.notice("speech: done")
-                dressController(); drawOverlays()
+                dictation = d
+                speaking = d.state
+                d.start()
             }
-        case .cancel:
-            (listener as? Listener).map { l in MainActor.assumeIsolated { l.cancel() } }
-            listener = nil; speaking = nil
+            journal.notice("speech: starting")
+        case .finish: MainActor.assumeIsolated { (dictation as? Dictation)?.finish() }
+        case .cancel: MainActor.assumeIsolated { (dictation as? Dictation)?.cancel() }; journal.notice("speech: cancelled")
         }
         dressController(); drawOverlays()
     }

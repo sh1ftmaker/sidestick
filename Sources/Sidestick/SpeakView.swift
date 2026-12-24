@@ -23,9 +23,9 @@ struct SpeakView: View {
                         .font(Style.font(21, .semibold)).foregroundStyle(state.words.isEmpty ? Style.quiet : Style.text)
                         .lineLimit(2).truncationMode(.head).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                     HStack(spacing: 7) {
-                        Glyph(kind: .face(1), size: 25); Text("Let go to write it").padding(.trailing, 12)
+                        if state.step != .writing { Glyph(kind: .face(1), size: 25); Text("Let go to write it").padding(.trailing, 12) }
                         Glyph(kind: .face(2), size: 25); Text("Cancel")
-                    }.font(Style.font(15)).foregroundStyle(Style.quiet).opacity(state.step == .writing ? 0 : 1)
+                    }.font(Style.font(15)).foregroundStyle(Style.quiet)
                 }
             }
             .padding(.leading, 26).padding(.trailing, 28)

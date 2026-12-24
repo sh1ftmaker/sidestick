@@ -34,6 +34,8 @@ public struct Engine: Sendable {
     public enum Mode: Equatable, Sendable { case pointer, keyboard, wheel, switcher }
 
     public var config = EngineConfig()
+    /// Set by the app while spoken words are being written down, so circle can still throw them away.
+    public var isWriting = false
     /// Set by the app while the pointer is over something clickable.
     public var overTarget = false
     public var suggestions: [String] = [] { didSet { board.suggestions = suggestions.count } }
@@ -165,6 +167,7 @@ public struct Engine: Sendable {
             owners[b] = .spent
             return
         }
+        if isWriting, b == .circle { out += [.speak(.cancel), .feel(.off)]; owners[b] = .spent; return }
         if mode == .keyboard, b != .triangle, case .text? = owners[.triangle] {
             // A quick typist presses the next key before letting go of space.
             owners[.triangle] = .spent

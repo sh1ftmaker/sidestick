@@ -46,8 +46,8 @@ if [[ "$1" == --install ]]; then
   osascript -e 'if application id "app.sidestick.mac" is running then tell application id "app.sidestick.mac" to quit' 2>/dev/null || true
   rm -rf /Applications/Sidestick.app
   ditto "$app" /Applications/Sidestick.app
-  # The old build's permission does not fit the new one. Clear it so the switch works on the first try.
-  tccutil reset Accessibility app.sidestick.mac >/dev/null || true
+  # The old build's permissions do not fit the new one. Clear them so macOS asks again and the switch works on the first try.
+  for p in Accessibility Microphone; do tccutil reset $p app.sidestick.mac >/dev/null || true; done
   open /Applications/Sidestick.app
-  echo "Installed. macOS asks for the Accessibility permission again after every new build."
+  echo "Installed. macOS asks for the Accessibility and microphone permissions again after every new build."
 fi

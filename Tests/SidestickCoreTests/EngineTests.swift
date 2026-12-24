@@ -266,6 +266,11 @@ func without(_ events: [Event]) -> [Event] { events.filter { if case .feel = $0 
         #expect(without(r.tap(.circle)) == [.speak(.cancel)])
         #expect(r.up(.triangle).isEmpty && !r.engine.isSpeaking)
     }
+    @Test func circleAlsoCancelsWhileWriting() {
+        var r = Rig(); r.tap(.triangle); r.down(.triangle); r.run(0.4); r.up(.triangle); r.engine.isWriting = true
+        #expect(without(r.tap(.circle)) == [.speak(.cancel)] && r.engine.mode == .keyboard)
+        r.engine.isWriting = false; r.tap(.circle); #expect(r.engine.mode == .pointer)
+    }
     @Test func pausingStopsListening() {
         var r = Rig(); r.down(.triangle); r.run(0.4)
         #expect(r.engine.setPaused(true).contains(.speak(.cancel)) && !r.engine.isSpeaking)

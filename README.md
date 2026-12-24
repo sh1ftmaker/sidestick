@@ -17,7 +17,7 @@ git clone https://github.com/sh1ftmaker/sidestick.git && cd sidestick && ./packa
 2. Sidestick asks for the Accessibility permission. macOS requires it before an app may move the pointer and press keys.
 3. To start it with your Mac, choose **Open at Login** from its menu bar icon.
 
-The app is signed only for the machine that built it, so macOS asks for the permission again after each new build.
+The app is signed only for the machine that built it, so macOS asks for its permissions again after each new build.
 If the switch is already on but nothing moves, remove Sidestick from the list and add it again.
 
 ## Pointing
