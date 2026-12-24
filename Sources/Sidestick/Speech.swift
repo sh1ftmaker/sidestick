@@ -109,14 +109,14 @@ final class Microphone: SoundSource, @unchecked Sendable {
     /// What to show. Nil once it is over.
     private(set) var state: SpeakState? = SpeakState() { didSet { if state != oldValue { onChange() } } }
     var onChange: () -> Void = {}
-    /// The first sound has arrived, so it is time to talk.
+    /// Sound is arriving, so it is time to talk. Called once.
     var onReady: () -> Void = {}
     /// Called once, unless cancelled.
     var onEnd: (Outcome) -> Void = { _ in }
 
     private let source: SoundSource, limit: Duration, waiting = Waiting()
     private var opening: Task<Transcription, Error>?
-    private var words = "", level = 0.0, fetching = false, hasSound = false
+    private var words = "", level = 0.0, fetching = false, opened = false, hasSound = false, isReady = false
 
     /// Sound that arrives before the model is ready is kept, so the first word is never cut off.
     private final class Waiting: @unchecked Sendable {
@@ -137,10 +137,15 @@ final class Microphone: SoundSource, @unchecked Sendable {
             Task { @MainActor [weak self] in self?.heard(l) }
         }, failed: { why in Task { @MainActor [weak self] in self?.end(.failed(why)) } })
         opening = Task { [weak self] in
-            let t = try await Transcription(downloading: { _ in Task { @MainActor in self?.fetching = true; self?.report() } },
+            // macOS goes through this step even if it has the model already, so only a real wait is worth mentioning.
+            let t = try await Transcription(downloading: { _ in Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !self.opened else { return }
+                self.fetching = true; self.report()
+            } },
                                             heard: { w in Task { @MainActor in self?.words = w; self?.report() } })
             waiting.open(t)
-            self?.fetching = false
+            self?.opened = true; self?.fetching = false; self?.report()
             return t
         }
     }
@@ -184,13 +189,13 @@ final class Microphone: SoundSource, @unchecked Sendable {
     private func discard() { let opening = opening; Task { try? await opening?.value.cancel() } }
 
     private func heard(_ l: Double) {
-        level = l
-        if !hasSound { hasSound = true; if state?.step == .starting { onReady() } }
+        level = l; hasSound = true
         report()
     }
     private func report() {
         guard let step = state?.step, step != .writing else { return }
         state = SpeakState(step: fetching ? .fetching : hasSound ? .listening : .starting, words: words, level: (level * 12).rounded() / 12)
+        if hasSound, !fetching, !isReady { isReady = true; onReady() }
     }
 
     nonisolated private static func loudness(_ b: AVAudioPCMBuffer) -> Double {

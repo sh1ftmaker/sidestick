@@ -73,6 +73,14 @@ private let speaksEnglish = Locale.current.language.languageCode == .english
         print("HEARD: \(text) | \(took)")
         #expect(text.lowercased().contains("move the meeting to thursday") && ready == 1)
     }
+    /// The bump that says "talk now" must come however the microphone and the speech model race each other.
+    @Test func theCueToTalkAlwaysComesOnce() async {
+        guard #available(macOS 26, *) else { return }
+        for delay in [0, 20, 60, 250, 700] {
+            let (_, _, ready) = await hold(FakeMicrophone(silence(0.3), delay: .milliseconds(delay)), .milliseconds(delay + 900))
+            #expect(ready == 1, "microphone after \(delay) ms")
+        }
+    }
     /// The first time, macOS takes a second to switch the microphone on, and people let go before any sound arrived.
     @Test func lettingGoBeforeAnySoundEnds() async {
         guard #available(macOS 26, *) else { return }
